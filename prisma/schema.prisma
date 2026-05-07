@@ -1,0 +1,191 @@
+// ============================================================
+// MatFlow — Material Management System
+// prisma/schema.prisma
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+
+}
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum UserRole {
+  PM
+  COORDINATOR
+  FOREMAN
+  SUPPLIER
+}
+
+enum ProjectStatus {
+  ACTIVE
+  REVIEW
+  ON_HOLD
+}
+
+enum MaterialStatus {
+  PENDING
+  RELEASED
+  SHIPPED
+  RECEIVED
+}
+
+enum DrawingStatus {
+  NOT_SUBMITTED
+  PENDING
+  SUBMITTED
+  REVIEWED_AS_NOTED
+  REVIEWED
+  REVISE_AND_RESUBMIT
+  FOR_RECORD
+  APPROVED
+}
+
+enum FileType {
+  BOL
+  POD
+  MTR
+  SHOP_DRAWING
+}
+
+// ============================================================
+// USER
+// ============================================================
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  role      UserRole
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // A User can be assigned to many Projects (via join table)
+  projects  ProjectMember[]
+
+  // Track which documents a user has uploaded
+  documents Document[]
+}
+
+// ============================================================
+// PROJECT
+// ============================================================
+
+model Project {
+  id            String        @id @default(cuid())
+  projectNumber String        @unique
+  projectName   String
+  clientName    String?
+  status        ProjectStatus @default(ACTIVE)
+  progress      Int           @default(0) // 0 to 100
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  members   ProjectMember[]
+  materials Material[]
+}
+
+// Join table: User <-> Project (with role context per project)
+model ProjectMember {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  role      UserRole // Role the user plays on this specific project
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId]) // A user can only be assigned once per project
+}
+
+// ============================================================
+// SUPPLIER
+// ============================================================
+
+model Supplier {
+  id          String  @id @default(cuid())
+  name        String
+  contactName String
+  email       String  @unique
+  phone       String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // A Supplier can supply materials across many projects
+  materials Material[]
+}
+
+// ============================================================
+// MATERIAL
+// ============================================================
+
+model Material {
+  id        String @id @default(cuid())
+  projectId String
+  supplierId String?
+
+  // ── From Excel BOM Import ──────────────────────────────────
+  sequence      Int?      // New: For your 1, 2, 3... numbering
+  itemNumber    String?   // Keep this for original Excel references if needed
+  description   String
+  category      String?
+  system        String?   // New: e.g., "Fire Alarm", "HVAC Power"
+  location      String?   // New: e.g., "Level 2", "Sector A"
+  
+  estimatedQty  Int       @default(0)
+  isOwnerSupplied Boolean @default(false) // Default set to false
+  
+  
+  note          String?
+
+  // ── Tracking Data ─────────────────────────────────────────
+  status        String    @default("PENDING") // e.g., PENDING, ORDERED, RECEIVED
+  shopDrawingStatus DrawingStatus @default(NOT_SUBMITTED)
+  orderedQty       Int            @default(0)
+  shippedQty       Int            @default(0) // Supports partial shipment tracking
+  receivedQty      Int            @default(0)
+  estShipDate      DateTime?      // Supplier-provided ETA
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  project       Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  supplier  Supplier?  @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  documents Document[]
+
+  // Index for common query patterns
+  @@index([projectId])
+  @@index([supplierId])
+  @@index([status])
+}
+
+// ============================================================
+// DOCUMENT (POD / BOL / MTR / SHOP_DRAWING)
+// ============================================================
+
+model Document {
+  id         String   @id @default(cuid())
+  materialId String
+  fileUrl    String   // Vercel Blob URL
+  fileType   FileType
+  uploadedBy String   // FK to User.id
+  uploadedAt DateTime @default(now())
+
+  // Relationships
+  material Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  uploader User     @relation(fields: [uploadedBy], references: [id], onDelete: Restrict)
+
+  @@index([materialId])
+  @@index([fileType])
+}
